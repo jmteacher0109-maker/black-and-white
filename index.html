@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -346,7 +345,6 @@
       <div class="lobby-empty"><span>👀</span><p>아직 아무도 없어요<br>친구를 기다리는 중...</p></div>
     </div>
   </div>
-  <button class="btn btn-primary" onclick="startRandomMatch()" style="margin-bottom:10px">🎲 랜덤 매칭</button>
   <button class="btn btn-secondary" onclick="leaveLobby()">← 나가기</button>
 </div>
 
@@ -356,7 +354,6 @@
 
     <!-- 왼쪽: 메인 게임 -->
     <div class="game-main">
-      <div id="gameOpNick" style="text-align:center;font-family:'Jua',sans-serif;font-size:13px;color:#999;margin-bottom:8px">상대: </div>
       <div class="round-info">
         <div class="round-badge" id="roundBadge">1라운드</div>
         <div class="score-display">
@@ -423,7 +420,6 @@
       <span class="result-emoji" id="resultEmoji">🎉</span>
       <div class="result-title" id="resultTitle">승리!</div>
       <div class="result-score" id="resultScore">5승 4패</div>
-      <div id="resultOpNick" style="font-size:13px;color:#aaa;margin-top:6px;font-family:'Jua',sans-serif"></div>
     </div>
   </div>
   <div class="card">
@@ -434,16 +430,6 @@
   </div>
   <button class="btn btn-primary" onclick="returnToLobby()" style="margin-bottom:10px">🚪 로비로 돌아가기</button>
   <button class="btn btn-secondary" onclick="goHome()">🏠 처음으로</button>
-</div>
-
-<!-- 랜덤 매칭 대기 팝업 -->
-<div class="overlay" id="randomWaitOverlay">
-  <div class="popup">
-    <span class="popup-emoji">🎲</span>
-    <h3>랜덤 매칭 중...</h3>
-    <p>비슷한 시간에 접속한<br>상대를 찾고 있어요!</p>
-    <div class="popup-btns"><button class="btn btn-secondary" onclick="cancelRandomMatch()">취소</button></div>
-  </div>
 </div>
 
 <!-- 신청 중 팝업 -->
@@ -489,18 +475,17 @@
 
   // ── 상태 ──
   let myNick = '', myId = '', roomId = '', myRole = '';
-  let currentRound = 1;
+  let currentRound = 1, myScore = 0, opScore = 0;
   let myTilesLeft = [1,2,3,4,5,6,7,8,9];
   let selectedTile = null;
-  let lastPlayedTile = null;
-  let isFirstMover = false;
-  let tilesLocked = true;
+  let lastPlayedTile = null;  // 이번 라운드 실제로 낸 패
+  let isFirstMover = false;  // 이번 라운드 선공 여부
+  let tilesLocked = true;    // 후공 잠금 상태
   let roundHistory = [];
   let gameOver = false, lastRound = 0;
-  let revealedRound = -1;
   let listeners = [];
-  let challengeId = '';
-  let opNickName = '';
+  let challengeId = '', challengerNick = '';
+  let revealedRound = -1;
 
   // ── 연결 상태 ──
   const connBadge = document.getElementById('connBadge');
@@ -555,62 +540,24 @@
     }
     list.innerHTML = '';
     others.forEach(([id, info]) => {
-      const inGame    = info.status === 'playing';
+      const inGame   = info.status === 'playing';
       const isPending = info.status === 'pending';
-      const isRandom  = info.status === 'random';
       const div = document.createElement('div');
-      div.className = 'player-card ' + (inGame ? 'in-game' : isPending || isRandom ? 'pending' : 'available');
+      div.className = 'player-card ' + (inGame ? 'in-game' : isPending ? 'pending' : 'available');
       let action = inGame
         ? `<span class="tag-game">🎮 게임 중</span>`
         : isPending
           ? `<span class="tag-pending">⏳ 신청 중</span>`
-          : isRandom
-            ? `<span class="tag-pending">🎲 랜덤 대기</span>`
-            : `<button class="player-action btn-challenge" onclick="sendChallenge('${id}','${info.nick.replace(/'/g,"\'")}')">⚔️ 도전</button>`;
+          : `<button class="player-action btn-challenge" onclick="sendChallenge('${id}','${info.nick.replace(/'/g,"\\'")}')">⚔️ 도전</button>`;
       div.innerHTML = `
         <div class="player-avatar ${inGame ? 'avatar-game' : 'avatar-lobby'}">${inGame ? '🎮' : '😄'}</div>
         <div class="player-info">
           <strong>${info.nick}</strong>
-          <span>${inGame ? '게임 진행 중' : isPending ? '상대 대기 중' : isRandom ? '랜덤 매칭 대기 중' : '대결 가능'}</span>
+          <span>${inGame ? '게임 진행 중' : isPending ? '상대 대기 중' : '대결 가능'}</span>
         </div>${action}`;
       list.appendChild(div);
     });
   }
-
-  // ══════════════════════════════
-  //  랜덤 매칭
-  // ══════════════════════════════
-  window.startRandomMatch = async function() {
-    // 이미 랜덤 대기 중인 사람 찾기
-    const snap = await get(ref(db, 'bnw_lobby'));
-    if (snap.exists()) {
-      const data = snap.val();
-      const waiting = Object.entries(data).find(([id, info]) => id !== myId && info.status === 'random');
-      if (waiting) {
-        const [targetId, targetInfo] = waiting;
-        // 상대 상태 먼저 playing으로 바꿔서 중복 매칭 방지
-        await update(ref(db, `bnw_lobby/${targetId}`), { status: 'playing' });
-        await update(ref(db, `bnw_lobby/${myId}`), { status: 'playing' });
-        createRoom(targetId, targetInfo.nick);
-        return;
-      }
-    }
-    // 대기자 없음 → 내가 대기
-    await update(ref(db, `bnw_lobby/${myId}`), { status: 'random' });
-    showOverlay('randomWaitOverlay');
-    // 상대방이 나를 찾아올 때까지 대기 (roomId가 생기면 입장)
-    waitForRoom();
-  };
-
-  window.cancelRandomMatch = async function() {
-    hideOverlay('randomWaitOverlay');
-    await update(ref(db, `bnw_lobby/${myId}`), { status: 'idle' });
-    // waitForRoom 리스너 정리 (listeners 마지막 항목)
-    if (listeners.length > 0) {
-      const last = listeners.pop();
-      last();
-    }
-  };
 
   // ══════════════════════════════
   //  대결 신청
@@ -661,6 +608,7 @@
       if (!snap.exists()) return;
       const c = snap.val();
       if (c.status === 'waiting' && c.to === myId) {
+        challengerNick = c.fromNick;
         challengeId = myId;
         document.getElementById('challengeRecvMsg').textContent = `${c.fromNick}님이 대결을 신청했습니다!`;
         showOverlay('challengeRecvOverlay');
@@ -689,14 +637,15 @@
   async function createRoom(targetId, targetNick) {
     roomId = 'bnw_' + Date.now();
     myRole = 'player1';
-    opNickName = targetNick;
+    // player1이 선공으로 시작
     await set(ref(db, `bnw_rooms/${roomId}`), {
       player1: { id: myId, nick: myNick },
       player2: { id: targetId, nick: targetNick },
       status: 'playing', round: 1,
       p1score: 0, p2score: 0,
-      firstMover: 'player1',
-      p1played: 0, p2played: 0,   // 0 = 아직 안 냄 sentinel
+      firstMover: 'player1',   // 선공
+      p1played: null, p2played: null,
+      p1color: null, p2color: null,  // 색상 힌트용
     });
     await update(ref(db, `bnw_lobby/${myId}`), { status: 'playing', roomId });
     await update(ref(db, `bnw_lobby/${targetId}`), { roomId });
@@ -708,12 +657,7 @@
     const lRef = ref(db, `bnw_lobby/${myId}`);
     const h = snap => {
       const d = snap.val();
-      if (d && d.roomId) {
-        roomId = d.roomId;
-        hideOverlay('randomWaitOverlay');
-        off(lRef, 'value', h);
-        listenRoom();
-      }
+      if (d && d.roomId) { roomId = d.roomId; off(lRef, 'value', h); listenRoom(); }
     };
     onValue(lRef, h);
     listeners.push(() => off(lRef, 'value', h));
@@ -750,9 +694,7 @@
     document.getElementById('opScore').textContent = opS;
 
     const opRole = myRole === 'player1' ? 'player2' : 'player1';
-    opNickName = room[opRole]?.nick || '상대';
-    document.getElementById('opNickScore').textContent = opNickName;
-    document.getElementById('gameOpNick').textContent = '상대: ' + opNickName;
+    document.getElementById('opNickScore').textContent = room[opRole]?.nick || '상대';
 
     const newRound = room.round || 1;
     // 라운드 전환
@@ -760,38 +702,38 @@
       currentRound = newRound;
       revealedRound = -1;
       document.getElementById('roundBadge').textContent = newRound + '라운드';
-      const fm2 = room.firstMover || 'player1';
-      isFirstMover = fm2 === myRole;
+      const fm = room.firstMover || 'player1';
+      isFirstMover = fm === myRole;
       prepareNextRound();
       setStatus('go', newRound + '라운드! ' + (isFirstMover ? '선공 — 패를 내세요 ⭐' : '후공 — 상대 패를 기다리세요 👀'));
     }
     lastRound = newRound;
 
-    const fm = room.firstMover || 'player1';
+    const p1p = room.p1played, p2p = room.p2played;
+    const fm  = room.firstMover || 'player1';
     isFirstMover = fm === myRole;
-    const p1p = (room.p1played && room.p1played !== 0) ? room.p1played : null;
-    const p2p = (room.p2played && room.p2played !== 0) ? room.p2played : null;
+
+    // 선공이 낸 숫자 (홀짝으로 색상 직접 판별)
     const fmPlayed = fm === 'player1' ? p1p : p2p;
     const fmColor  = fmPlayed != null ? (fmPlayed % 2 === 0 ? 'black' : 'white') : null;
 
-    const p1played = (p1p !== null && p1p !== undefined);
-    const p2played = (p2p !== null && p2p !== undefined);
-    const fmPlayedOk = (fmPlayed !== null && fmPlayed !== undefined);
-
-    if (p1played && p2played) {
-      // 양쪽 다 냄 → 결과 공개 (한 번만)
+    if (p1p != null && p2p != null) {
+      // 양쪽 다 냄 → 결과 공개
       if (revealedRound !== currentRound) {
         revealedRound = currentRound;
         revealRound(room);
       }
-    } else if (fmPlayedOk) {
+    } else if (fmPlayed != null) {
       // 선공만 냄
       if (!isFirstMover) {
+        // 후공: 색상 힌트 표시 + 패 선택 잠금 해제
         showOpHint(fmColor);
         setStatus('go', '상대 패 확인! 이제 내 패를 내세요 👇');
         enableTiles();
       } else {
+        // 선공: 대기
         setStatus('waiting-op', '패를 냈습니다! 상대방 대기 중... ⏳');
+        disableTiles();
       }
     } else {
       // 아무도 안 냄
@@ -811,14 +753,13 @@
   function startGame(room) {
     myTilesLeft = [1,2,3,4,5,6,7,8,9];
     selectedTile = null; lastPlayedTile = null; tilesLocked = true;
-    currentRound = 1; lastRound = 0; revealedRound = -1;
-    roundHistory = []; gameOver = false;
+    myScore = 0; opScore = 0;
+    currentRound = 1; lastRound = 0;
+    roundHistory = []; gameOver = false; revealedRound = -1;
     document.getElementById('liveHistoryList').innerHTML = '<div class="lh-empty">아직 없음</div>';
 
     const opRole = myRole === 'player1' ? 'player2' : 'player1';
-    opNickName = room[opRole]?.nick || '상대';
-    document.getElementById('opNickScore').textContent = opNickName;
-    document.getElementById('gameOpNick').textContent = '상대: ' + opNickName;
+    document.getElementById('opNickScore').textContent = room[opRole]?.nick || '상대';
 
     const fm = room.firstMover || 'player1';
     isFirstMover = fm === myRole;
@@ -831,9 +772,10 @@
     document.getElementById('opScore').textContent = 0;
     document.getElementById('roundBadge').textContent = '1라운드';
     document.getElementById('confirmBtn').disabled = true;
-    lastRound = 1; currentRound = 1;
+    lastRound = 1;
 
     updateTurnBanner(fm, null, null);
+
     if (isFirstMover) {
       enableTiles();
       setStatus('go', '선공입니다 — 패를 선택하고 내세요 ⭐');
@@ -869,10 +811,15 @@
     if (!selectedTile || tilesLocked) return;
     const isBlack = selectedTile % 2 === 0;
     const pKey = myRole === 'player1' ? 'p1played' : 'p2played';
+    const cKey = myRole === 'player1' ? 'p1color'  : 'p2color';
     lastPlayedTile = selectedTile;
-    disableTiles();
+    await update(ref(db, `bnw_rooms/${roomId}`), {
+      [pKey]: selectedTile,
+      [cKey]: isBlack ? 'black' : 'white'
+    });
     document.getElementById('confirmBtn').disabled = true;
-    await update(ref(db, `bnw_rooms/${roomId}`), { [pKey]: selectedTile });
+    disableTiles();
+
     if (isFirstMover) {
       setStatus('waiting-op', '패를 냈습니다! 상대방 대기 중... ⏳');
     } else {
@@ -900,15 +847,18 @@
     document.querySelectorAll('.tile').forEach(t => t.classList.remove('selected'));
   }
 
+  // 상대 패 힌트: 색상만 (숫자 비공개)
   function showOpHint(color) {
     const tile = document.getElementById('opHintTile');
     const sub  = document.getElementById('opHintSub');
     tile.className = 'op-hint-tile';
     if (color === 'black') {
-      tile.classList.add('is-black'); tile.textContent = '🖤';
+      tile.classList.add('is-black');
+      tile.textContent = '🖤';
       sub.textContent = '흑 패를 냈습니다';
     } else {
-      tile.classList.add('is-white'); tile.textContent = '🤍';
+      tile.classList.add('is-white');
+      tile.textContent = '🤍';
       sub.textContent = '백 패를 냈습니다';
     }
     document.getElementById('opHintLabel').textContent = '상대방의 패 (색상만 공개)';
@@ -916,7 +866,8 @@
 
   function resetOpHint() {
     const tile = document.getElementById('opHintTile');
-    tile.className = 'op-hint-tile unknown'; tile.textContent = '?';
+    tile.className = 'op-hint-tile unknown';
+    tile.textContent = '?';
     document.getElementById('opHintSub').textContent = '아직 내지 않았습니다';
     document.getElementById('opHintLabel').textContent = '상대방의 패';
   }
@@ -950,6 +901,7 @@
     const opColor = opN % 2 === 0 ? 'black' : 'white';
     const myColor = myN % 2 === 0 ? 'black' : 'white';
 
+    // 결과 공개 시에도 색상만 표시
     showOpHint(opColor);
     document.getElementById('opHintSub').textContent = opColor === 'black' ? '🖤 흑 패' : '🤍 백 패';
 
@@ -965,14 +917,16 @@
 
   function addLiveHistoryRow(round, myColor, opColor, result) {
     const list = document.getElementById('liveHistoryList');
+    // 첫 행 추가 시 "아직 없음" 제거
     const empty = list.querySelector('.lh-empty');
     if (empty) empty.remove();
+
     const row = document.createElement('div');
     row.className = 'lh-row';
-    const myEmoji = myColor === 'black' ? '🖤' : '🤍';
-    const opEmoji = opColor === 'black' ? '🖤' : '🤍';
-    const resCls  = result === 'win' ? 'lh-win' : result === 'lose' ? 'lh-lose' : 'lh-draw';
-    const resTxt  = result === 'win' ? '승' : result === 'lose' ? '패' : '무';
+    const myEmoji  = myColor  === 'black' ? '🖤' : '🤍';
+    const opEmoji  = opColor  === 'black' ? '🖤' : '🤍';
+    const resCls   = result === 'win' ? 'lh-win' : result === 'lose' ? 'lh-lose' : 'lh-draw';
+    const resTxt   = result === 'win' ? '승' : result === 'lose' ? '패' : '무';
     row.innerHTML = `
       <span class="lh-rnum">${round}</span>
       <div class="lh-dot ${myColor}">${myEmoji}</div>
@@ -995,14 +949,16 @@
     else if (r === 'lose') np2++;
 
     const next = currentRound + 1;
+    // 이긴 사람이 다음 라운드 선공
     let nextFm = room.firstMover || 'player1';
     if (r === 'win')  nextFm = 'player1';
     if (r === 'lose') nextFm = 'player2';
 
     const u = {
       p1score: np1, p2score: np2,
-      p1played: 0, p2played: 0,   // null 대신 0: Firebase가 null 필드를 삭제해버리므로
-      firstMover: nextFm,
+      p1played: null, p2played: null,
+      p1color: null,  p2color: null,
+      firstMover: nextFm
     };
     if (next > 9 || np1 >= 5 || np2 >= 5) {
       u.status = 'done'; u.round = currentRound;
@@ -1020,13 +976,14 @@
     resetOpHint();
     renderTiles();
     resetLamp();
+
     if (isFirstMover) {
       enableTiles();
     } else {
       disableTiles();
     }
-    const fm = isFirstMover ? myRole : (myRole === 'player1' ? 'player2' : 'player1');
-    updateTurnBanner(fm, null, null);
+
+    updateTurnBanner(isFirstMover ? myRole : (myRole === 'player1' ? 'player2' : 'player1'), null, null);
   }
 
   function animateLamp(result) {
@@ -1080,8 +1037,8 @@
     document.getElementById('resultTitle').textContent = title;
     document.getElementById('resultTitle').className = 'result-title ' + cls;
     document.getElementById('resultScore').textContent = myS + '승 ' + opS + '패';
-    document.getElementById('resultOpNick').textContent = 'vs ' + opNickName;
 
+    // 기록 — 색상만 표시, 숫자 비공개
     const list = document.getElementById('historyList');
     list.innerHTML = '';
     roundHistory.forEach(h => {
