@@ -120,7 +120,6 @@
   .btn-challenge:hover { background: #4CAF50; }
   .tag-game { background: #FCE4EC; color: #C62828; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-family: 'Jua', sans-serif; }
   .tag-pending { background: var(--accent2); color: #856404; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-family: 'Jua', sans-serif; }
-  .tag-matching { background: #E0E7FF; color: #3730A3; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-family: 'Jua', sans-serif; }
 
   .lobby-empty { text-align: center; padding: 32px 0; color: var(--muted); }
   .lobby-empty span { font-size: 36px; display: block; margin-bottom: 10px; }
@@ -138,10 +137,6 @@
   .popup-btns .btn { flex: 1; padding: 13px; font-size: 15px; }
 
   /* ── 게임 화면 ── */
-  .vs-banner {
-    text-align: center; font-family: 'Jua', sans-serif; font-size: 15px;
-    background: #FFF3CD; color: #856404; padding: 10px 14px; border-radius: 12px; margin-bottom: 12px;
-  }
   .round-info { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
   .round-badge { background: var(--accent2); color: #333; font-family: 'Jua', sans-serif; font-size: 14px; padding: 6px 14px; border-radius: 20px; }
   .score-display { display: flex; gap: 8px; align-items: center; }
@@ -341,7 +336,6 @@
       <span>대기 중 · 상대를 선택해 도전하세요!</span>
     </div>
   </div>
-  <button class="btn btn-green" id="randomMatchBtn" onclick="startRandomMatch()" style="margin-bottom:14px">🎲 랜덤 매칭 시작</button>
   <div class="card">
     <div class="lobby-header">
       <h2>🎮 대기 중인 플레이어</h2>
@@ -360,7 +354,6 @@
 
     <!-- 왼쪽: 메인 게임 -->
     <div class="game-main">
-      <div class="vs-banner" id="vsBanner">⚔️ <span id="opNickBanner">상대</span>님과 대결 중</div>
       <div class="round-info">
         <div class="round-badge" id="roundBadge">1라운드</div>
         <div class="score-display">
@@ -462,19 +455,9 @@
   </div>
 </div>
 
-<!-- 랜덤 매칭 대기 팝업 -->
-<div class="overlay" id="randomMatchOverlay">
-  <div class="popup">
-    <span class="popup-emoji">🎲</span>
-    <h3>랜덤 매칭 중...</h3>
-    <p>다른 플레이어를 찾고 있습니다</p>
-    <div class="popup-btns"><button class="btn btn-secondary" onclick="cancelRandomMatch()">취소</button></div>
-  </div>
-</div>
-
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-  import { getDatabase, ref, set, get, onValue, remove, update, off, runTransaction, onDisconnect }
+  import { getDatabase, ref, set, get, onValue, remove, update, off }
     from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
   const firebaseConfig = {
@@ -503,7 +486,6 @@
   let listeners = [];
   let challengeId = '', challengerNick = '';
   let revealedRound = -1;
-  let inRandomPool = false;
 
   // ── 연결 상태 ──
   const connBadge = document.getElementById('connBadge');
@@ -558,23 +540,20 @@
     }
     list.innerHTML = '';
     others.forEach(([id, info]) => {
-      const inGame    = info.status === 'playing';
-      const isPending  = info.status === 'pending';
-      const isMatching = info.status === 'matching';
+      const inGame   = info.status === 'playing';
+      const isPending = info.status === 'pending';
       const div = document.createElement('div');
-      div.className = 'player-card ' + (inGame ? 'in-game' : (isPending || isMatching) ? 'pending' : 'available');
+      div.className = 'player-card ' + (inGame ? 'in-game' : isPending ? 'pending' : 'available');
       let action = inGame
         ? `<span class="tag-game">🎮 게임 중</span>`
         : isPending
           ? `<span class="tag-pending">⏳ 신청 중</span>`
-          : isMatching
-            ? `<span class="tag-matching">🎲 매칭 중</span>`
-            : `<button class="player-action btn-challenge" onclick="sendChallenge('${id}','${info.nick.replace(/'/g,"\\'")}')">⚔️ 도전</button>`;
+          : `<button class="player-action btn-challenge" onclick="sendChallenge('${id}','${info.nick.replace(/'/g,"\\'")}')">⚔️ 도전</button>`;
       div.innerHTML = `
         <div class="player-avatar ${inGame ? 'avatar-game' : 'avatar-lobby'}">${inGame ? '🎮' : '😄'}</div>
         <div class="player-info">
           <strong>${info.nick}</strong>
-          <span>${inGame ? '게임 진행 중' : isPending ? '상대 대기 중' : isMatching ? '랜덤 매칭 중' : '대결 가능'}</span>
+          <span>${inGame ? '게임 진행 중' : isPending ? '상대 대기 중' : '대결 가능'}</span>
         </div>${action}`;
       list.appendChild(div);
     });
@@ -669,86 +648,10 @@
       p1color: null, p2color: null,  // 색상 힌트용
     });
     await update(ref(db, `bnw_lobby/${myId}`), { status: 'playing', roomId });
-    await update(ref(db, `bnw_lobby/${targetId}`), { roomId, status: 'playing' });
+    await update(ref(db, `bnw_lobby/${targetId}`), { roomId });
     await remove(ref(db, `bnw_challenges/${targetId}`));
     listenRoom();
   }
-
-  // ══════════════════════════════
-  //  랜덤 매칭
-  // ══════════════════════════════
-  window.startRandomMatch = async function() {
-    if (inRandomPool) return;
-    document.getElementById('randomMatchBtn').disabled = true;
-    await update(ref(db, `bnw_lobby/${myId}`), { status: 'matching' });
-
-    const poolRef = ref(db, 'bnw_random_pool');
-    let matchedOpponent = null;
-    try {
-      await runTransaction(poolRef, (current) => {
-        if (current === null) {
-          // 아무도 대기 중이 아니면 내가 대기자가 됨
-          return { id: myId, nick: myNick, joinedAt: Date.now() };
-        } else if (current.id === myId) {
-          return current; // 이미 대기 중
-        } else {
-          // 대기 중인 상대가 있으면 매칭 성사, 풀 비우기
-          matchedOpponent = current;
-          return null;
-        }
-      });
-    } catch (e) {
-      console.error(e);
-      await update(ref(db, `bnw_lobby/${myId}`), { status: 'idle' });
-      document.getElementById('randomMatchBtn').disabled = false;
-      return;
-    }
-
-    if (matchedOpponent) {
-      // 대기 중이던 상대를 찾음 -> 내가 방을 생성 (player1)
-      await createRoom(matchedOpponent.id, matchedOpponent.nick);
-      document.getElementById('randomMatchBtn').disabled = false;
-    } else {
-      // 내가 대기자가 됨
-      inRandomPool = true;
-      onDisconnect(poolRef).set(null); // 접속 종료 시 안전하게 풀 비우기
-      showOverlay('randomMatchOverlay');
-      waitForRandomMatch();
-    }
-  };
-
-  function waitForRandomMatch() {
-    const lRef = ref(db, `bnw_lobby/${myId}`);
-    const h = snap => {
-      const d = snap.val();
-      if (d && d.roomId) {
-        inRandomPool = false;
-        onDisconnect(ref(db, 'bnw_random_pool')).cancel();
-        hideOverlay('randomMatchOverlay');
-        roomId = d.roomId;
-        off(lRef, 'value', h);
-        document.getElementById('randomMatchBtn').disabled = false;
-        listenRoom();
-      }
-    };
-    onValue(lRef, h);
-    listeners.push(() => off(lRef, 'value', h));
-  }
-
-  window.cancelRandomMatch = async function() {
-    hideOverlay('randomMatchOverlay');
-    document.getElementById('randomMatchBtn').disabled = false;
-    inRandomPool = false;
-    const poolRef = ref(db, 'bnw_random_pool');
-    try {
-      await runTransaction(poolRef, (current) => {
-        if (current && current.id === myId) return null;
-        return current;
-      });
-      await onDisconnect(poolRef).cancel();
-    } catch (e) { console.error(e); }
-    await update(ref(db, `bnw_lobby/${myId}`), { status: 'idle' });
-  };
 
   function waitForRoom() {
     const lRef = ref(db, `bnw_lobby/${myId}`);
@@ -792,7 +695,6 @@
 
     const opRole = myRole === 'player1' ? 'player2' : 'player1';
     document.getElementById('opNickScore').textContent = room[opRole]?.nick || '상대';
-    document.getElementById('opNickBanner').textContent = room[opRole]?.nick || '상대';
 
     const newRound = room.round || 1;
     // 라운드 전환
@@ -858,7 +760,6 @@
 
     const opRole = myRole === 'player1' ? 'player2' : 'player1';
     document.getElementById('opNickScore').textContent = room[opRole]?.nick || '상대';
-    document.getElementById('opNickBanner').textContent = room[opRole]?.nick || '상대';
 
     const fm = room.firstMover || 'player1';
     isFirstMover = fm === myRole;
